@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>mp3 → wav · local converter</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#14161a;
+    --panel:#1b1e25;
+    --panel-2:#20242c;
+    --line:#2b303b;
+    --signal:#ffb020;   /* input signal — analog VU amber */
+    --ready:#38e0b0;    /* converted / ready — teal */
+    --text:#e8eaed;
+    --muted:#868f9e;
+    --danger:#ff6b6b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--ink);
+    color:var(--text);
+    font-family:"Archivo",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;
+    display:flex;
+    justify-content:center;
+    padding:32px 20px 64px;
+    min-height:100%;
+    background-image:radial-gradient(circle at 50% 0%, rgba(255,176,32,0.05), transparent 60%);
+  }
+  .wrap{width:100%;max-width:720px}
+
+  /* header */
+  header{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:28px}
+  .mark{font-size:26px;font-weight:700;letter-spacing:-0.5px;display:flex;align-items:center;gap:10px}
+  .mark .arrow{color:var(--signal)}
+  .mark .wav{color:var(--ready)}
+  .tag{font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--muted);letter-spacing:0.5px;text-transform:uppercase}
+
+  /* hero panel with waveform */
+  .stage{
+    position:relative;
+    border:1px solid var(--line);
+    border-radius:14px;
+    background:linear-gradient(180deg,var(--panel-2),var(--panel));
+    overflow:hidden;
+  }
+  .stage.drag{border-color:var(--signal);box-shadow:0 0 0 3px rgba(255,176,32,0.15)}
+  #wave{display:block;width:100%;height:220px}
+  .prompt{
+    position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:6px;
+    pointer-events:none;text-align:center;padding:0 24px;
+  }
+  .prompt strong{font-size:17px;font-weight:600}
+  .prompt span{font-family:"JetBrains Mono",monospace;font-size:12px;color:var(--muted)}
+  .prompt.hide{display:none}
+  .browse{
+    pointer-events:auto;margin-top:10px;
+    font-family:"JetBrains Mono",monospace;font-size:12px;
+    color:var(--signal);border:1px solid var(--signal);
+    background:transparent;padding:8px 16px;border-radius:8px;cursor:pointer;
+    transition:background .15s,color .15s;
+  }
+  .browse:hover{background:var(--signal);color:var(--ink)}
+  .browse:focus-visible{outline:2px solid var(--ready);outline-offset:2px}
+
+  /* readout meters */
+  .readout{
+    display:grid;grid-template-columns:repeat(4,1fr);
+    border:1px solid var(--line);border-top:none;
+    border-radius:0 0 14px 14px;
+    font-family:"JetBrains Mono",monospace;
+  }
+  .cell{padding:14px 16px;border-right:1px solid var(--line)}
+  .cell:last-child{border-right:none}
+  .cell .k{font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--muted)}
+  .cell .v{font-size:16px;margin-top:4px;color:var(--text)}
+  .cell .v.live{color:var(--signal)}
+
+  /* controls */
+  .controls{
+    display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;
+    margin-top:22px;
+  }
+  .field{display:flex;flex-direction:column;gap:6px}
+  .field label{font-family:"JetBrains Mono",monospace;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--muted)}
+  select{
+    appearance:none;background:var(--panel-2);color:var(--text);
+    border:1px solid var(--line);border-radius:8px;padding:11px 34px 11px 13px;
+    font-family:"JetBrains Mono",monospace;font-size:13px;cursor:pointer;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23868f9e' stroke-width='3'><path d='M6 9l6 6 6-6'/></svg>");
+    background-repeat:no-repeat;background-position:right 12px center;
+  }
+  select:focus-visible{outline:2px solid var(--ready);outline-offset:2px}
+  .toggle{display:flex;align-items:center;gap:8px;font-family:"JetBrains Mono",monospace;font-size:13px;cursor:pointer;padding:11px 0}
+  .toggle input{accent-color:var(--signal);width:16px;height:16px;cursor:pointer}
+  .go{
+    margin-left:auto;
+    font-family:"Archivo",sans-serif;font-weight:700;font-size:15px;
+    background:var(--signal);color:var(--ink);border:none;
+    padding:13px 26px;border-radius:9px;cursor:pointer;letter-spacing:0.3px;
+    transition:transform .1s, background .15s, opacity .15s;
+  }
+  .go:hover:not(:disabled){transform:translateY(-1px)}
+  .go:disabled{opacity:0.4;cursor:not-allowed}
+  .go:focus-visible{outline:2px solid var(--ready);outline-offset:2px}
+
+  /* status / download */
+  .status{
+    margin-top:20px;min-height:24px;
+    font-family:"JetBrains Mono",monospace;font-size:13px;color:var(--muted);
+    display:flex;align-items:center;gap:10px;
+  }
+  .status.err{color:var(--danger)}
+  .bar{flex:1;height:4px;background:var(--line);border-radius:2px;overflow:hidden;display:none}
+  .bar.show{display:block}
+  .bar i{display:block;height:100%;width:0;background:var(--signal);transition:width .2s}
+  .download{
+    display:none;margin-top:16px;align-items:center;justify-content:space-between;
+    gap:16px;flex-wrap:wrap;
+    border:1px solid var(--ready);border-radius:12px;padding:16px 18px;
+    background:rgba(56,224,176,0.06);
+  }
+  .download.show{display:flex}
+  .download .info{font-family:"JetBrains Mono",monospace;font-size:13px}
+  .download .info b{color:var(--ready)}
+  .download a{
+    font-family:"Archivo",sans-serif;font-weight:700;font-size:14px;
+    background:var(--ready);color:var(--ink);text-decoration:none;
+    padding:11px 22px;border-radius:9px;
+  }
+  .download a:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
+
+  /* footnote */
+  .note{
+    margin-top:36px;padding-top:20px;border-top:1px solid var(--line);
+    font-family:"JetBrains Mono",monospace;font-size:11px;line-height:1.7;color:var(--muted);
+  }
+  .note b{color:var(--text)}
+
+  @media (max-width:560px){
+    .readout{grid-template-columns:repeat(2,1fr)}
+    .cell:nth-child(2){border-right:none}
+    .cell:nth-child(1),.cell:nth-child(2){border-bottom:1px solid var(--line)}
+    .go{margin-left:0;width:100%}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none!important;transition:none!important}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="mark">mp3&nbsp;<span class="arrow">→</span>&nbsp;<span class="wav">wav</span></div>
+    <div class="tag">runs in your browser · nothing uploads</div>
+  </header>
+
+  <div class="stage" id="stage">
+    <canvas id="wave" width="1440" height="440"></canvas>
+    <div class="prompt" id="prompt">
+      <strong>Drop an MP3 here</strong>
+      <span>or</span>
+      <button class="browse" id="browse" type="button">choose a file</button>
+    </div>
+  </div>
+
+  <div class="readout">
+    <div class="cell"><div class="k">Duration</div><div class="v" id="r-dur">—</div></div>
+    <div class="cell"><div class="k">Sample rate</div><div class="v" id="r-rate">—</div></div>
+    <div class="cell"><div class="k">Channels</div><div class="v" id="r-ch">—</div></div>
+    <div class="cell"><div class="k">Source size</div><div class="v" id="r-size">—</div></div>
+  </div>
+
+  <div class="controls">
+    <div class="field">
+      <label for="rate">Output rate</label>
+      <select id="rate">
+        <option value="0">Keep original</option>
+        <option value="48000">48 000 Hz</option>
+        <option value="44100">44 100 Hz</option>
+        <option value="22050">22 050 Hz</option>
+        <option value="16000">16 000 Hz (speech)</option>
+        <option value="8000">8 000 Hz</option>
+      </select>
+    </div>
+    <label class="toggle"><input type="checkbox" id="mono"> Downmix to mono</label>
+    <button class="go" id="go" disabled>Convert to WAV</button>
+  </div>
+
+  <div class="status" id="status">
+    <span id="status-text">Waiting for a file.</span>
+    <div class="bar" id="bar"><i id="bar-fill"></i></div>
+  </div>
+
+  <div class="download" id="download">
+    <div class="info">Ready · <b id="dl-name">output.wav</b> · <span id="dl-size"></span></div>
+    <a id="dl-link" download>Download WAV</a>
+  </div>
+
+  <input type="file" id="file" accept="audio/mpeg,.mp3" hidden>
+
+  <div class="note">
+    <b>How it works.</b> The file is decoded and re-encoded to 16-bit PCM WAV entirely on this page — it is never sent to a server.<br>
+    <b>Large files.</b> Browsers cap how much audio they can hold in memory, so very large files (roughly 1 GB+) may fail to decode here. For those, a command-line tool built on ffmpeg is the reliable route.
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const stage=$("stage"), canvas=$("wave"), ctx=canvas.getContext("2d");
+  const prompt=$("prompt"), browse=$("browse"), fileInput=$("file"), go=$("go");
+  const statusText=$("status-text"), status=$("status"), bar=$("bar"), barFill=$("bar-fill");
+  const dl=$("download"), dlLink=$("dl-link"), dlName=$("dl-name"), dlSize=$("dl-size");
+
+  const css = k => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
+
+  let decoded=null;      // AudioBuffer
+  let sourceName="output";
+
+  // ---------- helpers ----------
+  function fmtBytes(b){
+    if(b<1024) return b+" B";
+    const u=["KB","MB","GB"]; let i=-1;
+    do{ b/=1024; i++; }while(b>=1024 && i<u.length-1);
+    return b.toFixed(b<10?2:1)+" "+u[i];
+  }
+  function fmtDur(s){
+    const m=Math.floor(s/60), sec=Math.round(s%60);
+    return m+":"+String(sec).padStart(2,"0");
+  }
+  function setStatus(msg,isErr){
+    statusText.textContent=msg;
+    status.classList.toggle("err",!!isErr);
+  }
+
+  // ---------- waveform drawing ----------
+  function drawIdle(){
+    const w=canvas.width, h=canvas.height;
+    ctx.clearRect(0,0,w,h);
+    ctx.strokeStyle=css("--line"); ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(0,h/2); ctx.lineTo(w,h/2); ctx.stroke();
+  }
+  function drawWave(buffer,color){
+    const w=canvas.width, h=canvas.height, mid=h/2;
+    const data=buffer.getChannelData(0);
+    const step=Math.max(1,Math.floor(data.length/w));
+    ctx.clearRect(0,0,w,h);
+    ctx.fillStyle=color;
+    for(let x=0;x<w;x++){
+      let min=1,max=-1;
+      const start=x*step;
+      for(let i=0;i<step;i++){
+        const v=data[start+i];
+        if(v<min)min=v;
+        if(v>max)max=v;
+      }
+      const y1=mid+min*mid*0.92;
+      const y2=mid+max*mid*0.92;
+      ctx.fillRect(x, y1, 1, Math.max(1.5,y2-y1));
+    }
+  }
+
+  // ---------- decode ----------
+  async function loadFile(file){
+    if(!file) return;
+    if(!/mp3|mpeg/i.test(file.type) && !/\.mp3$/i.test(file.name)){
+      setStatus("That doesn't look like an MP3. Pick a .mp3 file.",true);
+      return;
+    }
+    sourceName=file.name.replace(/\.[^.]+$/,"");
+    dl.classList.remove("show");
+    go.disabled=true;
+    setStatus("Decoding "+file.name+" …");
+    $("r-size").textContent=fmtBytes(file.size);
+
+    try{
+      const buf=await file.arrayBuffer();
+      const AC=window.AudioContext||window.webkitAudioContext;
+      const actx=new AC();
+      decoded=await actx.decodeAudioData(buf);
+      actx.close();
+
+      $("r-dur").textContent=fmtDur(decoded.duration);
+      $("r-rate").textContent=decoded.sampleRate.toLocaleString()+" Hz";
+      $("r-ch").textContent=decoded.numberOfChannels===1?"1 (mono)":decoded.numberOfChannels+" (stereo)";
+      [ "r-dur","r-rate","r-ch" ].forEach(id=>$(id).classList.add("live"));
+
+      prompt.classList.add("hide");
+      drawWave(decoded, css("--signal"));
+      go.disabled=false;
+      setStatus("Decoded. Choose your options and convert.");
+    }catch(e){
+      decoded=null;
+      setStatus("Couldn't decode this file — it may be too large for the browser, or not a valid MP3.",true);
+    }
+  }
+
+  // ---------- resample / downmix via OfflineAudioContext ----------
+  async function processBuffer(src, targetRate, mono){
+    const rate = targetRate>0 ? targetRate : src.sampleRate;
+    const channels = mono ? 1 : src.numberOfChannels;
+    if(rate===src.sampleRate && channels===src.numberOfChannels) return src;
+    const frames=Math.ceil(src.duration*rate);
+    const OAC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+    const off=new OAC(channels, frames, rate);
+    const node=off.createBufferSource();
+    node.buffer=src;
+    node.connect(off.destination);
+    node.start();
+    return await off.startRendering();
+  }
+
+  // ---------- encode AudioBuffer -> WAV (16-bit PCM) ----------
+  function encodeWav(buffer){
+    const numCh=buffer.numberOfChannels;
+    const rate=buffer.sampleRate;
+    const frames=buffer.length;
+    const bytesPerSample=2;
+    const blockAlign=numCh*bytesPerSample;
+    const dataSize=frames*blockAlign;
+    const out=new ArrayBuffer(44+dataSize);
+    const view=new DataView(out);
+
+    const writeStr=(off,s)=>{ for(let i=0;i<s.length;i++) view.setUint8(off+i,s.charCodeAt(i)); };
+    writeStr(0,"RIFF");
+    view.setUint32(4,36+dataSize,true);
+    writeStr(8,"WAVE");
+    writeStr(12,"fmt ");
+    view.setUint32(16,16,true);
+    view.setUint16(20,1,true);            // PCM
+    view.setUint16(22,numCh,true);
+    view.setUint32(24,rate,true);
+    view.setUint32(28,rate*blockAlign,true);
+    view.setUint16(32,blockAlign,true);
+    view.setUint16(34,16,true);
+    writeStr(36,"data");
+    view.setUint32(40,dataSize,true);
+
+    // interleave channels
+    const chans=[];
+    for(let c=0;c<numCh;c++) chans.push(buffer.getChannelData(c));
+    let offset=44;
+    for(let i=0;i<frames;i++){
+      for(let c=0;c<numCh;c++){
+        let s=Math.max(-1,Math.min(1,chans[c][i]));
+        s=s<0 ? s*0x8000 : s*0x7FFF;
+        view.setInt16(offset,s,true);
+        offset+=2;
+      }
+    }
+    return new Blob([out],{type:"audio/wav"});
+  }
+
+  // ---------- convert flow ----------
+  async function convert(){
+    if(!decoded) return;
+    go.disabled=true;
+    bar.classList.add("show"); barFill.style.width="15%";
+    setStatus("Processing …");
+
+    try{
+      const targetRate=parseInt($("rate").value,10);
+      const mono=$("mono").checked;
+
+      await new Promise(r=>setTimeout(r,30));
+      const processed=await processBuffer(decoded,targetRate,mono);
+      barFill.style.width="60%";
+
+      await new Promise(r=>setTimeout(r,30));
+      const blob=encodeWav(processed);
+      barFill.style.width="100%";
+
+      const url=URL.createObjectURL(blob);
+      dlLink.href=url;
+      dlLink.download=sourceName+".wav";
+      dlName.textContent=sourceName+".wav";
+      dlSize.textContent=fmtBytes(blob.size);
+      dl.classList.add("show");
+
+      drawWave(processed, css("--ready"));
+      setStatus("Done.");
+      setTimeout(()=>{bar.classList.remove("show");barFill.style.width="0";},600);
+    }catch(e){
+      setStatus("Conversion failed — the file may be too large for the browser to hold in memory.",true);
+      bar.classList.remove("show");
+    }finally{
+      go.disabled=false;
+    }
+  }
+
+  // ---------- wiring ----------
+  browse.addEventListener("click",()=>fileInput.click());
+  fileInput.addEventListener("change",e=>loadFile(e.target.files[0]));
+  go.addEventListener("click",convert);
+
+  ["dragenter","dragover"].forEach(ev=>stage.addEventListener(ev,e=>{
+    e.preventDefault();stage.classList.add("drag");
+  }));
+  ["dragleave","drop"].forEach(ev=>stage.addEventListener(ev,e=>{
+    e.preventDefault();
+    if(ev==="dragleave" && stage.contains(e.relatedTarget)) return;
+    stage.classList.remove("drag");
+  }));
+  stage.addEventListener("drop",e=>{
+    const f=e.dataTransfer.files && e.dataTransfer.files[0];
+    if(f) loadFile(f);
+  });
+
+  drawIdle();
+})();
+</script>
+</body>
+</html>
